@@ -1,0 +1,153 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+
+process.env.DATA_FILE = ''; // in-memory store
+process.env.EMAIL_MODE = 'console';
+process.env.APP_URL = 'https://bracket.test';
+process.env.ADMIN_EMAILS = 'boss@example.com';
+process.env.COOKIE_SECURE = 'false';
+
+const { app } = await import('./app');
+const { outbox } = await import('./email');
+
+type Json = Record<string, any>;
+
+/** Tiny client that keeps a cookie jar per "browser". */
+function browser() {
+  let cookie = '';
+  return async (method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> => {
+    const res = await app.request(`/api${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return { status: res.status, json: (await res.json()) as Json };
+  };
+}
+
+const lastLinkTo = (email: string) => {
+  const msg = [...outbox].reverse().find((m) => m.to === email && m.text.includes('/auth/verify?token='));
+  return msg && decodeURIComponent(msg.text.match(/token=([^\s]+)/)![1]);
+};
+
+const admin = browser();
+const friend = browser();
+const stranger = browser();
+
+const chalk = {
+  'AFC-WC1': 'AFC2', 'AFC-WC2': 'AFC3', 'AFC-WC3': 'AFC4',
+  'AFC-DIV1': 'AFC1', 'AFC-DIV2': 'AFC2', 'AFC-CONF': 'AFC1',
+  'NFC-WC1': 'NFC2', 'NFC-WC2': 'NFC3', 'NFC-WC3': 'NFC4',
+  'NFC-DIV1': 'NFC1', 'NFC-DIV2': 'NFC2', 'NFC-CONF': 'NFC1',
+  SB: 'AFC1',
+};
+
+describe('full flow', () => {
+  beforeAll(() => {
+    outbox.length = 0;
+  });
+
+  it('bootstrap admin is auto-approved and signs in with a magic link', async () => {
+    await admin('POST', '/auth/request-access', { firstName: 'Big', lastName: 'Boss', email: 'Boss@Example.com' });
+    const token = lastLinkTo('boss@example.com');
+    expect(token).toBeTruthy();
+    const v = await admin('POST', '/auth/verify', { token });
+    expect(v.status).toBe(200);
+    expect(v.json.user.isAdmin).toBe(true);
+    // Magic links are single use.
+    expect((await stranger('POST', '/auth/verify', { token })).status).toBe(400);
+  });
+
+  it('new users are pending and admins are notified', async () => {
+    await friend('POST', '/auth/request-access', { firstName: 'Pat', lastName: 'Friend', email: 'pat@example.com' });
+    expect(outbox.some((m) => m.to === 'boss@example.com' && m.subject.includes('Pat Friend'))).toBe(true);
+    expect(lastLinkTo('pat@example.com')).toBeUndefined();
+
+    // Pending users can't get a link by "logging in".
+    await friend('POST', '/auth/login', { email: 'pat@example.com' });
+    expect(lastLinkTo('pat@example.com')).toBeUndefined();
+    expect((await friend('GET', '/auth/me')).status).toBe(401);
+  });
+
+  it('non-admins cannot use admin routes', async () => {
+    expect((await stranger('GET', '/admin/users')).status).toBe(401);
+  });
+
+  it('admin approves; user receives a link and signs in', async () => {
+    const users = await admin('GET', '/admin/users');
+    expect(users.json.users[0]).toMatchObject({ email: 'pat@example.com', status: 'pending' });
+    const r = await admin('PATCH', `/admin/users/${encodeURIComponent('pat@example.com')}`, { status: 'approved' });
+    expect(r.status).toBe(200);
+    const token = lastLinkTo('pat@example.com');
+    expect(token).toBeTruthy();
+    expect((await friend('POST', '/auth/verify', { token })).status).toBe(200);
+    expect((await friend('GET', '/auth/me')).json.user.email).toBe('pat@example.com');
+    expect((await friend('GET', '/admin/users')).status).toBe(403);
+  });
+
+  it('admin sets up a season', async () => {
+    expect((await admin('POST', '/admin/seasons', { year: 2026, name: '2026 Playoffs' })).status).toBe(201);
+    const teams: Json = {};
+    for (const c of ['AFC', 'NFC']) for (let s = 1; s <= 7; s++) teams[`${c}${s}`] = { name: `${c} Team ${s}`, abbr: `${c[0]}${s}` };
+    const lockAt = new Date(Date.now() + 3_600_000).toISOString();
+    const r = await admin('PUT', '/admin/seasons/2026', {
+      name: '2026 Playoffs', lockAt, maxBrackets: 2, scoring: { WC: 1, DIV: 2, CONF: 4, SB: 8 }, teams,
+    });
+    expect(r.status).toBe(200);
+    expect(r.json.season.teamsReady).toBe(true);
+  });
+
+  let friendBracketId = '';
+
+  it('users create brackets; invalid picks are rejected', async () => {
+    const bad = await friend('POST', '/brackets', { name: 'Bad', picks: { 'AFC-WC1': 'AFC3' } });
+    expect(bad.status).toBe(400);
+
+    const good = await friend('POST', '/brackets', { name: 'Chalk', picks: chalk, tiebreaker: 45 });
+    expect(good.status).toBe(201);
+    friendBracketId = good.json.bracket.id;
+
+    const upset = await admin('POST', '/brackets', { name: 'Upsets', picks: { 'AFC-WC1': 'AFC7' } });
+    expect(upset.status).toBe(201);
+
+    await friend('POST', '/brackets', { name: 'Second', picks: {} });
+    const tooMany = await friend('POST', '/brackets', { name: 'Third', picks: {} });
+    expect(tooMany.status).toBe(400);
+  });
+
+  it("others' brackets are hidden before the lock", async () => {
+    expect((await admin('GET', `/brackets/${friendBracketId}`)).status).toBe(404);
+    expect((await friend('GET', `/brackets/${friendBracketId}`)).status).toBe(200);
+  });
+
+  it('results score the leaderboard', async () => {
+    const r = await admin('PUT', '/admin/seasons/2026/results', {
+      results: { 'AFC-WC1': 'AFC2', 'AFC-WC2': 'AFC3' },
+      sbTotalPoints: null,
+    });
+    expect(r.status).toBe(200);
+    const lb = await friend('GET', '/leaderboard');
+    expect(lb.json.entries[0]).toMatchObject({ name: 'Chalk', points: 2, rank: 1, isMine: true });
+    expect(lb.json.entries.find((e: Json) => e.name === 'Upsets').points).toBe(0);
+  });
+
+  it('after the lock, edits are refused and brackets become visible', async () => {
+    const seasons = await admin('GET', '/admin/seasons');
+    const s = seasons.json.seasons[0];
+    await admin('PUT', '/admin/seasons/2026', { ...s, lockAt: new Date(Date.now() - 1000).toISOString() });
+
+    expect((await friend('PUT', `/brackets/${friendBracketId}`, { name: 'x', picks: {} })).status).toBe(403);
+    expect((await admin('GET', `/brackets/${friendBracketId}`)).status).toBe(200);
+  });
+
+  it('revoked users lose access immediately', async () => {
+    await admin('PATCH', `/admin/users/${encodeURIComponent('pat@example.com')}`, { status: 'rejected' });
+    expect((await friend('GET', '/auth/me')).status).toBe(401);
+  });
+
+  it('logout ends the session', async () => {
+    await admin('POST', '/auth/logout');
+    expect((await admin('GET', '/auth/me')).status).toBe(401);
+  });
+});

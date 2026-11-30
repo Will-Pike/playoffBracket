@@ -1,0 +1,11 @@
+{
+  "stackName": "PlayoffBracket",
+  "region": "us-east-1",
+  "appName": "Playoff Bracket",
+  "emailFrom": "Playoff Bracket <brackets@yourdomain.com>",
+  "adminEmails": ["you@yourdomain.com"],
+  "domainName": "",
+  "hostedZoneId": "",
+  "hostedZoneName": "",
+  "certificateArn": ""
+}
