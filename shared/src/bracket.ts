@@ -224,6 +224,27 @@ export function pickStatus(team: TeamId, round: Round, results: Picks, eliminate
   return 'pending';
 }
 
+/** A pick's status, or 'none' if the bracket has no pick for that game. */
+export type GameStatus = PickStatus | 'none';
+
+/**
+ * Status of each of a bracket's picks, in GAMES order. Correctness is per round (like scoring),
+ * so a pick turns 'wrong' as soon as its team is eliminated, even before that round is played.
+ */
+export function gameStatuses(picks: Picks, results: Picks): GameStatus[] {
+  const actual = resolveBracket(results).picks;
+  const winners = winnersByRound(actual);
+  const eliminated = eliminatedTeams(actual);
+  const mine = resolveBracket(picks).picks;
+  return GAMES.map((g) => {
+    const team = mine[g.id];
+    if (!team) return 'none';
+    if (winners[g.round].has(team)) return 'correct';
+    if (eliminated.has(team)) return 'wrong';
+    return 'pending';
+  });
+}
+
 function pointsFor(userW: Record<Round, Set<TeamId>>, actualW: Record<Round, Set<TeamId>>, scoring: Scoring) {
   let points = 0;
   let correct = 0;

@@ -3,6 +3,8 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import {
+  GAMES,
+  gameStatuses,
   isComplete,
   scoreBrackets,
   validatePicks,
@@ -151,6 +153,8 @@ bracketRoutes.get('/leaderboard', requireUser, async (c) => {
       ...score,
       tiebreaker: locked || b.ownerEmail === email ? b.tiebreaker : null,
       rank: tied ? entries[i - 1].rank : i + 1,
+      // Hidden before the lock so results entered early can't reveal anyone's picks.
+      statuses: locked ? gameStatuses(b.picks, s.results) : GAMES.map(() => 'pending'),
     });
   });
 

@@ -1,4 +1,4 @@
-import type { Picks, Scoring, TeamId } from './bracket';
+import type { GameStatus, Picks, Scoring, TeamId } from './bracket';
 
 /** Shapes exchanged between the frontend and the API. */
 
@@ -65,6 +65,8 @@ export interface LeaderboardEntry {
   maxPossible: number;
   tiebreaker: number | null;
   rank: number;
+  /** Per-game pick status in GAMES order (all 'pending' until brackets lock). */
+  statuses: GameStatus[];
 }
 
 export interface LeaderboardResponse {

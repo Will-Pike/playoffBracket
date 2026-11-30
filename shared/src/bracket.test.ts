@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SCORING,
+  GAME_IDS,
+  gameStatuses,
   isComplete,
   maxScore,
   possibleOutcomes,
@@ -139,5 +141,23 @@ describe('scoring', () => {
     const [s] = scoreBrackets([user], results);
     expect(s.points).toBe(2);
     expect(s.maxPossible).toBe(2 + 2); // only AFC2's DIV win is still possible
+  });
+});
+
+describe('gameStatuses', () => {
+  it('is all pending (or none) before any results', () => {
+    expect(new Set(gameStatuses(chalk, {}))).toEqual(new Set(['pending']));
+    expect(gameStatuses({}, {}).every((s) => s === 'none')).toBe(true);
+  });
+
+  it('marks wins green and eliminated picks red, even for later rounds', () => {
+    const statuses = gameStatuses(chalk, { 'AFC-WC1': 'AFC7', 'AFC-WC2': 'AFC3' });
+    const at = (id: string) => statuses[GAME_IDS.indexOf(id as never)];
+    expect(at('AFC-WC1')).toBe('wrong'); // picked AFC2, who lost
+    expect(at('AFC-WC2')).toBe('correct');
+    expect(at('AFC-WC3')).toBe('pending');
+    expect(at('AFC-DIV2')).toBe('wrong'); // AFC2 can no longer win a divisional game
+    expect(at('AFC-DIV1')).toBe('pending');
+    expect(at('SB')).toBe('pending');
   });
 });

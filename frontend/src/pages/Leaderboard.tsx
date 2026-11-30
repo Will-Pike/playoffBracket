@@ -1,6 +1,8 @@
+import { Fragment } from 'react';
 import { Link } from 'react-router';
 import { maxScore, type LeaderboardResponse } from '@bracket/shared';
 import { api } from '../api';
+import { PickBar } from '../components/PickBar';
 import { formatDateTime, useLoad, useSeason } from '../hooks';
 
 export function Leaderboard() {
@@ -45,17 +47,25 @@ export function Leaderboard() {
           </thead>
           <tbody>
             {data.entries.map((e) => (
-              <tr key={e.id} className={e.isMine ? 'mine' : ''}>
-                <td>{e.rank}</td>
-                <td>
-                  {data.locked || e.isMine ? <Link to={`/brackets/${e.id}`}>{e.name}</Link> : e.name}
-                  {!e.complete && <span className="pill warn">incomplete</span>}
-                </td>
-                <td>{e.ownerName}</td>
-                <td className="num strong">{e.points}</td>
-                <td className="num">{e.maxPossible}</td>
-                <td className="num">{e.tiebreaker ?? '–'}</td>
-              </tr>
+              <Fragment key={e.id}>
+                <tr className={`entry ${e.isMine ? 'mine' : ''}`}>
+                  <td>{e.rank}</td>
+                  <td>
+                    {data.locked || e.isMine ? <Link to={`/brackets/${e.id}`}>{e.name}</Link> : e.name}
+                    {!e.complete && <span className="pill warn">incomplete</span>}
+                  </td>
+                  <td>{e.ownerName}</td>
+                  <td className="num strong">{e.points}</td>
+                  <td className="num">{e.maxPossible}</td>
+                  <td className="num">{e.tiebreaker ?? '–'}</td>
+                </tr>
+                <tr className={`bar-row ${e.isMine ? 'mine' : ''}`}>
+                  <td />
+                  <td colSpan={5}>
+                    <PickBar statuses={e.statuses} />
+                  </td>
+                </tr>
+              </Fragment>
             ))}
             {data.entries.length === 0 && (
               <tr>
@@ -70,6 +80,18 @@ export function Leaderboard() {
       <p className="muted small">
         Scoring: Wild Card {season.scoring.WC} · Divisional {season.scoring.DIV} · Conference {season.scoring.CONF} · Super
         Bowl {season.scoring.SB} per correct pick. Ties are broken by closest Super Bowl total points.
+      </p>
+      <p className="muted small pickbar-legend">
+        <span>
+          <span className="pb pb-correct" /> correct
+        </span>
+        <span>
+          <span className="pb pb-wrong" /> wrong
+        </span>
+        <span>
+          <span className="pb pb-pending" /> not decided yet
+        </span>
+        <span>Boxes run Wild Card → Divisional → Conference → Super Bowl, wider for later rounds.</span>
       </p>
     </>
   );

@@ -141,6 +141,30 @@ describe('full flow', () => {
     expect((await admin('GET', `/brackets/${friendBracketId}`)).status).toBe(200);
   });
 
+  it('leaderboard includes per-game pick statuses after the lock', async () => {
+    const lb = await admin('GET', '/leaderboard');
+    const chalkRow = lb.json.entries.find((e: Json) => e.name === 'Chalk');
+    expect(chalkRow.statuses).toHaveLength(13);
+    expect(chalkRow.statuses.slice(0, 3)).toEqual(['correct', 'correct', 'pending']);
+    const upsets = lb.json.entries.find((e: Json) => e.name === 'Upsets');
+    expect(upsets.statuses[0]).toBe('wrong');
+    expect(upsets.statuses[1]).toBe('none');
+  });
+
+  it('admins can delete all brackets, then the whole season', async () => {
+    expect((await friend('DELETE', '/admin/seasons/2026/brackets')).status).toBe(403);
+    const d = await admin('DELETE', '/admin/seasons/2026/brackets');
+    expect(d.json.deleted).toBe(3);
+    expect((await admin('GET', '/leaderboard')).json.entries).toHaveLength(0);
+
+    const del = await admin('DELETE', '/admin/seasons/2026');
+    expect(del.status).toBe(200);
+    expect(del.json.activeYear).toBeNull();
+    expect((await admin('GET', '/season')).json.season).toBeNull();
+    expect((await admin('GET', '/admin/seasons')).json.seasons).toHaveLength(0);
+    expect((await admin('DELETE', '/admin/seasons/2026')).status).toBe(404);
+  });
+
   it('revoked users lose access immediately', async () => {
     await admin('PATCH', `/admin/users/${encodeURIComponent('pat@example.com')}`, { status: 'rejected' });
     expect((await friend('GET', '/auth/me')).status).toBe(401);

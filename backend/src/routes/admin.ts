@@ -5,6 +5,8 @@ import { CONFERENCES, SEEDS, teamId, validatePicks, type Picks, type TeamId } fr
 import { issueMagicLink, requireAdmin, requireUser, type Env } from '../auth';
 import {
   createSeason,
+  deleteAllBrackets,
+  deleteSeason,
   getActiveYear,
   getSeason,
   getUser,
@@ -135,6 +137,18 @@ adminRoutes.put('/seasons/:year/results', async (c) => {
   if (!r.ok) throw new HTTPException(400, { message: r.error });
   const saved = await saveSeason({ ...s, results: r.picks as Picks, sbTotalPoints: input.sbTotalPoints });
   return c.json({ season: seasonView(saved) });
+});
+
+adminRoutes.delete('/seasons/:year/brackets', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  const deleted = await deleteAllBrackets(s.year);
+  return c.json({ ok: true, deleted });
+});
+
+adminRoutes.delete('/seasons/:year', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  const activeYear = await deleteSeason(s.year);
+  return c.json({ ok: true, activeYear });
 });
 
 adminRoutes.post('/seasons/:year/activate', async (c) => {

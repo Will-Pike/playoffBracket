@@ -153,7 +153,10 @@ function Seasons() {
   const [selected, setSelected] = useState<number | null>(null);
 
   useEffect(() => {
-    if (data && selected === null) setSelected(data.activeYear ?? data.seasons[0]?.year ?? null);
+    // Pick a season when none is selected, or when the selected one was deleted.
+    if (data && (selected === null || !data.seasons.some((s) => s.year === selected))) {
+      setSelected(data.activeYear ?? data.seasons[0]?.year ?? null);
+    }
   }, [data, selected]);
 
   if (error) return <p className="error">{error}</p>;
@@ -199,6 +202,17 @@ function Seasons() {
         />
       </div>
       {season && <SeasonForm key={season.year} season={season} onSaved={refresh} />}
+      {season && (
+        <DangerZone
+          key={`dz-${season.year}`}
+          season={season}
+          onChanged={refresh}
+          onDeleted={(activeYear) => {
+            setSelected(activeYear);
+            refresh();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -229,6 +243,90 @@ function NewSeason({ onCreated }: { onCreated: (year: number) => void }) {
       <button>Create</button>
       {error && <span className="error">{error}</span>}
     </form>
+  );
+}
+
+/** Reset tools for when a season gets into a bad state. Everything here is permanent. */
+function DangerZone({
+  season,
+  onChanged,
+  onDeleted,
+}: {
+  season: SeasonView;
+  onChanged: () => void;
+  onDeleted: (activeYear: number | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const run = async (action: () => Promise<string | void>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const text = await action();
+      if (text) setMsg({ ok: true, text });
+    } catch (err) {
+      setMsg({ ok: false, text: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearResults = () =>
+    confirm(`Clear all game results for ${season.name}? Scores go back to zero; brackets are kept.`) &&
+    run(async () => {
+      await api(`/admin/seasons/${season.year}/results`, { method: 'PUT', body: { results: {}, sbTotalPoints: null } });
+      onChanged();
+      return 'Results cleared ✓';
+    });
+
+  const deleteBrackets = () =>
+    confirm(`Delete EVERY bracket in ${season.name}, including other people's? This can't be undone.`) &&
+    run(async () => {
+      const { deleted } = await api<{ deleted: number }>(`/admin/seasons/${season.year}/brackets`, { method: 'DELETE' });
+      onChanged();
+      return `Deleted ${deleted} bracket${deleted === 1 ? '' : 's'} ✓`;
+    });
+
+  const deleteSeason = () => {
+    const typed = prompt(
+      `This permanently deletes ${season.name}: its seeds, results and every bracket in it.
+
+Type ${season.year} to confirm.`,
+    );
+    if (typed?.trim() !== String(season.year)) return;
+    run(async () => {
+      const { activeYear } = await api<{ activeYear: number | null }>(`/admin/seasons/${season.year}`, { method: 'DELETE' });
+      onDeleted(activeYear);
+    });
+  };
+
+  return (
+    <div className="card danger-zone">
+      <h3>Reset</h3>
+      <p className="muted small">These actions are permanent. User accounts are never affected.</p>
+      <fieldset disabled={busy} className="danger-actions">
+        <div>
+          <button className="danger" onClick={clearResults}>
+            Clear results
+          </button>
+          <span className="muted small">Removes all entered winners and the Super Bowl total. Brackets are kept.</span>
+        </div>
+        <div>
+          <button className="danger" onClick={deleteBrackets}>
+            Delete all brackets
+          </button>
+          <span className="muted small">Removes every bracket in this season. Seeds and settings are kept.</span>
+        </div>
+        <div>
+          <button className="danger" onClick={deleteSeason}>
+            Delete season
+          </button>
+          <span className="muted small">Removes this season entirely, including its seeds, results and brackets.</span>
+        </div>
+      </fieldset>
+      {msg && <p className={msg.ok ? 'ok' : 'error'}>{msg.text}</p>}
+    </div>
   );
 }
 

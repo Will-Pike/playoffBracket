@@ -172,6 +172,32 @@ export async function setActiveYear(year: number): Promise<void> {
   await (await getStore()).put({ PK: 'CONFIG', SK: 'ACTIVE_SEASON', year });
 }
 
+/** Deletes every bracket in a season. Returns how many were removed. */
+export async function deleteAllBrackets(year: number): Promise<number> {
+  const store = await getStore();
+  const rows = await store.query(`BRACKETS#${year}`);
+  for (const r of rows) await store.delete(r.PK, r.SK);
+  return rows.length;
+}
+
+/**
+ * Deletes a season and all of its brackets. If it was the active season, the most recent
+ * remaining season becomes active (or none). Returns the new active year.
+ */
+export async function deleteSeason(year: number): Promise<number | null> {
+  const store = await getStore();
+  await deleteAllBrackets(year);
+  await store.delete('SEASON', String(year));
+  let active = await getActiveYear();
+  if (active === year) {
+    const next = (await listSeasons())[0]; // newest first
+    if (next) await setActiveYear(next.year);
+    else await store.delete('CONFIG', 'ACTIVE_SEASON');
+    active = next?.year ?? null;
+  }
+  return active;
+}
+
 export async function getActiveSeason(): Promise<Season | null> {
   const year = await getActiveYear();
   return year === null ? null : getSeason(year);

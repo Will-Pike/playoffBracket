@@ -271,3 +271,27 @@ td.actions { text-align: right; }
   .editor-footer { position: static; }
   .instructions { display: none; }
 }
+
+/* ------------------------------------------------------------ leaderboard pick bar */
+
+/* 25 square units; wider boxes span several units (plus the gaps between them). */
+.pickbar { display: grid; grid-template-columns: repeat(25, 12px); gap: 3px; }
+.pb { display: inline-block; height: 12px; border-radius: 2px; border: 1px solid #c9d1dd; background: #fff; }
+.pb-correct { background: var(--green); border-color: var(--green); }
+.pb-wrong { background: var(--red); border-color: var(--red); }
+.pb-none { border-style: dashed; background: transparent; }
+tr.entry td { border-bottom: 0; padding-bottom: 4px; }
+tr.bar-row td { padding-top: 0; padding-bottom: 12px; }
+.pickbar-legend { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.pickbar-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.pickbar-legend .pb { width: 12px; }
+@media (max-width: 640px) {
+  .pickbar { grid-template-columns: repeat(25, 9px); gap: 2px; }
+  .pb { height: 9px; }
+  .pickbar-legend .pb { width: 9px; }
+}
+
+.danger-zone { border: 1px solid #f3c3cb; }
+.danger-actions { flex-direction: column; align-items: stretch; gap: 10px; margin-top: 8px; }
+.danger-actions > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.danger-actions button { min-width: 170px; }
