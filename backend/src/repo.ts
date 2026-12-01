@@ -1,5 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { DEFAULT_SCORING, type Bracket, type PublicUser, type Season, type UserRole, type UserStatus } from '@bracket/shared';
+import {
+  DEFAULT_SCORING,
+  type Bracket,
+  type CommsLogEntry,
+  type CommsTemplate,
+  type PublicUser,
+  type Season,
+  type UserRole,
+  type UserStatus,
+} from '@bracket/shared';
 import { config } from './config';
 import { getStore, type Item } from './db/store';
 
@@ -11,6 +20,9 @@ import { getStore, type Item } from './db/store';
  *   SEASON          | <year>           season config, teams, results
  *   CONFIG          | ACTIVE_SEASON    which season is current
  *   BRACKETS#<year> | <id>             a user's bracket
+ *   SETTLED#<year>  | <bracket id>     admin note that a bracket entry is settled (absent = not settled)
+ *   COMMS_TEMPLATE  | <id>             editable email template
+ *   COMMS_LOG       | <iso>#<id>       record of a sent communication
  *
  * Tokens and session IDs are stored hashed so a leaked table can't be used to sign in.
  */
@@ -172,11 +184,12 @@ export async function setActiveYear(year: number): Promise<void> {
   await (await getStore()).put({ PK: 'CONFIG', SK: 'ACTIVE_SEASON', year });
 }
 
-/** Deletes every bracket in a season. Returns how many were removed. */
+/** Deletes every bracket in a season (and their settled records). Returns how many brackets were removed. */
 export async function deleteAllBrackets(year: number): Promise<number> {
   const store = await getStore();
   const rows = await store.query(`BRACKETS#${year}`);
   for (const r of rows) await store.delete(r.PK, r.SK);
+  for (const r of await store.query(`SETTLED#${year}`)) await store.delete(r.PK, r.SK);
   return rows.length;
 }
 
@@ -220,5 +233,76 @@ export async function saveBracket(b: Bracket): Promise<void> {
 }
 
 export async function deleteBracket(year: number, id: string): Promise<void> {
-  await (await getStore()).delete(`BRACKETS#${year}`, id);
+  const store = await getStore();
+  await store.delete(`BRACKETS#${year}`, id);
+  await store.delete(`SETTLED#${year}`, id);
+}
+
+// ---------------------------------------------------------------- settlements
+
+export interface Settlement {
+  bracketId: string;
+  settledAt: string;
+  settledBy: string;
+}
+
+/** Settled records for a season, keyed by bracket id. */
+export async function listSettlements(year: number): Promise<Map<string, Settlement>> {
+  const rows = await (await getStore()).query<Row<Settlement>>(`SETTLED#${year}`);
+  return new Map(rows.map((r) => [r.SK, strip<Settlement>(r)]));
+}
+
+export async function isSettled(year: number, bracketId: string): Promise<boolean> {
+  return !!(await (await getStore()).get(`SETTLED#${year}`, bracketId));
+}
+
+export async function setSettled(year: number, bracketId: string, settled: boolean, by: string): Promise<void> {
+  const store = await getStore();
+  if (!settled) {
+    await store.delete(`SETTLED#${year}`, bracketId);
+    return;
+  }
+  // Keep the original date and admin if it was already settled.
+  const settlement: Settlement = { bracketId, settledAt: now(), settledBy: by };
+  await store.put({ PK: `SETTLED#${year}`, SK: bracketId, ...settlement }, { ifNotExists: true });
+}
+
+// ---------------------------------------------------------------- communications
+
+export async function listTemplates(): Promise<CommsTemplate[]> {
+  const rows = await (await getStore()).query<Row<CommsTemplate>>('COMMS_TEMPLATE');
+  return rows.map((r) => strip<CommsTemplate>(r));
+}
+
+export async function getTemplate(id: string): Promise<CommsTemplate | null> {
+  const row = await (await getStore()).get<Row<CommsTemplate>>('COMMS_TEMPLATE', id);
+  return row ? strip<CommsTemplate>(row) : null;
+}
+
+export async function saveTemplate(t: Omit<CommsTemplate, 'updatedAt'>): Promise<CommsTemplate> {
+  const saved = { ...t, updatedAt: now() };
+  await (await getStore()).put({ PK: 'COMMS_TEMPLATE', SK: t.id, ...saved });
+  return saved;
+}
+
+export async function deleteTemplate(id: string): Promise<boolean> {
+  return !!(await (await getStore()).delete('COMMS_TEMPLATE', id));
+}
+
+/** True the first time it is called, so the default templates are only ever added once. */
+export async function claimTemplateSeeding(): Promise<boolean> {
+  return (await getStore()).put({ PK: 'CONFIG', SK: 'COMMS_SEEDED', at: now() }, { ifNotExists: true });
+}
+
+export async function logCommunication(entry: CommsLogEntry): Promise<void> {
+  await (await getStore()).put({ PK: 'COMMS_LOG', SK: `${entry.sentAt}#${entry.id}`, ...entry });
+}
+
+/** Most recent first. */
+export async function listCommunications(limit = 25): Promise<CommsLogEntry[]> {
+  const rows = await (await getStore()).query<Row<CommsLogEntry>>('COMMS_LOG');
+  return rows
+    .map((r) => strip<CommsLogEntry>(r))
+    .sort((a, b) => b.sentAt.localeCompare(a.sentAt))
+    .slice(0, limit);
 }

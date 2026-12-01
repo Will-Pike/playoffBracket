@@ -8,6 +8,8 @@ An invite-only NFL playoff bracket game for friends.
 - **Lock deadline.** After it passes, brackets can't be edited and everyone can see everyone else's picks.
 - **Scoring and leaderboard.** Points per correct pick are set per round (default 1/2/4/8). The leaderboard shows the exact max possible score for each bracket, and closest Super Bowl total points breaks ties.
 - **Admin area.** Approve/reject/revoke users, make admins, set seeds and the lock time, and enter results as games finish.
+- **Settlements.** Admins record which bracket entries are settled (this happens outside the app). Entries are grouped by person, and each one can be settled on its own or all of a person's at once. Only admins see this. A settled entry can't be deleted by its owner.
+- **Communications.** Admins email users from templates they can edit (*All users*, *All unsettled users*, *Standings update* to start). Each template has an audience, which can be adjusted by hand down to individual people. The subject and body can use per-person placeholders like `{firstName}` and `{unsettledBrackets}`. Live content can be added: top 3, top 10, the full leaderboard, playoff results so far, and the unsettled users list. Every send is logged.
 
 ## Architecture (AWS, pay-per-use)
 
@@ -86,6 +88,7 @@ This builds the frontend, bundles the API, and deploys the stack. The site URL i
 2. **Admin → Season & seeds:** create the season, pick the 14 seeded teams, and set the lock time (usually kickoff of the first Wild Card game).
 3. Friends request access, you get an email for each, and you approve them in **Admin → Users**.
 4. As games finish, enter winners in **Admin → Results**. The leaderboard updates immediately.
+5. Record settled entries in **Admin → Settlements**, and email everyone from **Admin → Communications**.
 
 ## Notes
 

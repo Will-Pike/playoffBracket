@@ -14,8 +14,10 @@ import {
 import { api, errorMessage } from '../api';
 import { BracketBoard } from '../components/BracketBoard';
 import { formatDateTime, fromLocalInput, toLocalInput, useLoad, useSeason, useUser } from '../hooks';
+import { Comms } from './admin/Comms';
+import { Settlements } from './admin/Settlements';
 
-type Tab = 'users' | 'season' | 'results';
+type Tab = 'users' | 'season' | 'results' | 'settlements' | 'comms';
 
 export function Admin() {
   const [tab, setTab] = useState<Tab>('users');
@@ -37,10 +39,18 @@ export function Admin() {
         <button className={tab === 'results' ? 'active' : ''} onClick={() => setTab('results')}>
           Results
         </button>
+        <button className={tab === 'settlements' ? 'active' : ''} onClick={() => setTab('settlements')}>
+          Settlements
+        </button>
+        <button className={tab === 'comms' ? 'active' : ''} onClick={() => setTab('comms')}>
+          Communications
+        </button>
       </div>
       {tab === 'users' && <Users state={users} />}
       {tab === 'season' && <Seasons />}
       {tab === 'results' && <Results />}
+      {tab === 'settlements' && <Settlements />}
+      {tab === 'comms' && <Comms />}
     </>
   );
 }
@@ -316,7 +326,7 @@ Type ${season.year} to confirm.`,
           <button className="danger" onClick={deleteBrackets}>
             Delete all brackets
           </button>
-          <span className="muted small">Removes every bracket in this season. Seeds and settings are kept.</span>
+          <span className="muted small">Removes every bracket in this season, along with their settled status. Seeds and settings are kept.</span>
         </div>
         <div>
           <button className="danger" onClick={deleteSeason}>

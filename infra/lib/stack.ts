@@ -68,7 +68,8 @@ export class BracketStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
       memorySize: 512,
-      timeout: cdk.Duration.seconds(15),
+      // Room to send a communication to the whole group (CloudFront waits up to 30s for the origin).
+      timeout: cdk.Duration.seconds(28),
       bundling: {
         format: OutputFormat.CJS,
         minify: true,

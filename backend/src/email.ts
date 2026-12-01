@@ -40,18 +40,18 @@ export async function sendEmail(email: Email): Promise<void> {
 
 // ---------------------------------------------------------------- templates
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-function layout(bodyHtml: string): string {
+export function layout(bodyHtml: string, maxWidth = 480): string {
   return `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f5f9;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#1b2333">
-<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:28px">
+<div style="max-width:${maxWidth}px;margin:0 auto;background:#fff;border-radius:12px;padding:28px">
 <div style="font-weight:700;font-size:18px;color:#13294b;margin-bottom:16px">🏈 ${esc(config.appName)}</div>
 ${bodyHtml}
 </div></body></html>`;
 }
 
-const button = (url: string, label: string) =>
+export const button = (url: string, label: string) =>
   `<p style="margin:24px 0"><a href="${esc(url)}" style="background:#13294b;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">${esc(label)}</a></p>`;
 
 export async function sendMagicLink(user: User, token: string, reason: 'login' | 'approved'): Promise<void> {

@@ -1,7 +1,16 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { CONFERENCES, SEEDS, teamId, validatePicks, type Picks, type TeamId } from '@bracket/shared';
+import {
+  CONFERENCES,
+  SEEDS,
+  teamId,
+  validatePicks,
+  type Picks,
+  type SettlementGroup,
+  type SettlementsResponse,
+  type TeamId,
+} from '@bracket/shared';
 import { issueMagicLink, requireAdmin, requireUser, type Env } from '../auth';
 import {
   createSeason,
@@ -10,7 +19,10 @@ import {
   getActiveYear,
   getSeason,
   getUser,
+  listBrackets,
   listSeasons,
+  listSettlements,
+  setSettled,
   normalizeEmail,
   saveSeason,
   saveUser,
@@ -19,6 +31,7 @@ import {
   listUsers,
 } from '../repo';
 import { seasonView } from '../season';
+import { commsRoutes } from './comms';
 import { body } from '../validate';
 
 export const adminRoutes = new Hono<Env>();
@@ -156,3 +169,59 @@ adminRoutes.post('/seasons/:year/activate', async (c) => {
   await setActiveYear(s.year);
   return c.json({ ok: true, activeYear: s.year });
 });
+
+// ---------------------------------------------------------------- settlements
+
+adminRoutes.get('/seasons/:year/settlements', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  const [brackets, settled, users] = await Promise.all([listBrackets(s.year), listSettlements(s.year), listUsers()]);
+  const names = new Map(users.map((u) => [u.email, { name: `${u.firstName} ${u.lastName}`, last: u.lastName }]));
+
+  const groups = new Map<string, SettlementGroup>();
+  for (const b of brackets) {
+    let g = groups.get(b.ownerEmail);
+    if (!g) {
+      g = { email: b.ownerEmail, name: names.get(b.ownerEmail)?.name ?? b.ownerName, entries: [] };
+      groups.set(b.ownerEmail, g);
+    }
+    const st = settled.get(b.id);
+    g.entries.push({
+      bracketId: b.id,
+      name: b.name,
+      createdAt: b.createdAt,
+      settled: !!st,
+      settledAt: st?.settledAt ?? null,
+      settledBy: st?.settledBy ?? null,
+    });
+  }
+
+  const open = (g: SettlementGroup) => (g.entries.some((e) => !e.settled) ? 0 : 1);
+  const last = (g: SettlementGroup) => names.get(g.email)?.last ?? g.name;
+  const res: SettlementsResponse = {
+    year: s.year,
+    groups: [...groups.values()].sort((a, b) => open(a) - open(b) || last(a).localeCompare(last(b))),
+  };
+  return c.json(res);
+});
+
+/** Marks one or more entries settled (or not). Several ids at once lets admins settle all of a user's entries together. */
+adminRoutes.put('/seasons/:year/settlements', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  const input = await body(
+    c,
+    z.object({ bracketIds: z.array(z.string().min(1)).min(1).max(200), settled: z.boolean() }),
+  );
+  const known = new Set((await listBrackets(s.year)).map((b) => b.id));
+  const missing = input.bracketIds.filter((id) => !known.has(id));
+  if (missing.length) throw new HTTPException(404, { message: 'Bracket not found' });
+
+  const admin = c.get('user');
+  for (const id of new Set(input.bracketIds)) {
+    await setSettled(s.year, id, input.settled, `${admin.firstName} ${admin.lastName}`);
+  }
+  return c.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- communications
+
+adminRoutes.route('/comms', commsRoutes);

@@ -116,6 +116,45 @@ describe('full flow', () => {
     expect(tooMany.status).toBe(400);
   });
 
+  it('admins mark entries settled, grouped by user', async () => {
+    expect((await friend('GET', '/admin/seasons/2026/settlements')).status).toBe(403);
+    const list = await admin('GET', '/admin/seasons/2026/settlements');
+    expect(list.status).toBe(200);
+    const pat = list.json.groups.find((g: Json) => g.email === 'pat@example.com');
+    expect(pat.name).toBe('Pat Friend');
+    expect(pat.entries.map((e: Json) => e.name)).toEqual(['Chalk', 'Second']);
+    expect(pat.entries.every((e: Json) => !e.settled)).toBe(true);
+
+    // Settle one entry on its own.
+    const chalkId = pat.entries[0].bracketId;
+    expect((await admin('PUT', '/admin/seasons/2026/settlements', { bracketIds: [chalkId], settled: true })).status).toBe(200);
+    let after = (await admin('GET', '/admin/seasons/2026/settlements')).json.groups.find((g: Json) => g.email === 'pat@example.com');
+    expect(after.entries.map((e: Json) => e.settled)).toEqual([true, false]);
+    expect(after.entries[0].settledBy).toBe('Big Boss');
+
+    // Settled entries can't be deleted by their owner.
+    expect((await friend('DELETE', `/brackets/${chalkId}`)).status).toBe(409);
+
+    // Settling all of a user's entries at once.
+    const ids = after.entries.map((e: Json) => e.bracketId);
+    await admin('PUT', '/admin/seasons/2026/settlements', { bracketIds: ids, settled: true });
+    after = (await admin('GET', '/admin/seasons/2026/settlements')).json.groups.find((g: Json) => g.email === 'pat@example.com');
+    expect(after.entries.every((e: Json) => e.settled)).toBe(true);
+
+    // ...and undoing one.
+    await admin('PUT', '/admin/seasons/2026/settlements', { bracketIds: [ids[1]], settled: false });
+    after = (await admin('GET', '/admin/seasons/2026/settlements')).json.groups.find((g: Json) => g.email === 'pat@example.com');
+    expect(after.entries.map((e: Json) => e.settled)).toEqual([true, false]);
+
+    expect((await admin('PUT', '/admin/seasons/2026/settlements', { bracketIds: ['nope'], settled: true })).status).toBe(404);
+  });
+
+  it('settled status is not exposed to users', async () => {
+    const mine = await friend('GET', '/brackets/mine');
+    expect(JSON.stringify(mine.json)).not.toMatch(/settled/i);
+    expect(JSON.stringify((await friend('GET', '/leaderboard')).json)).not.toMatch(/settled/i);
+  });
+
   it("others' brackets are hidden before the lock", async () => {
     expect((await admin('GET', `/brackets/${friendBracketId}`)).status).toBe(404);
     expect((await friend('GET', `/brackets/${friendBracketId}`)).status).toBe(200);
@@ -149,6 +188,58 @@ describe('full flow', () => {
     const upsets = lb.json.entries.find((e: Json) => e.name === 'Upsets');
     expect(upsets.statuses[0]).toBe('wrong');
     expect(upsets.statuses[1]).toBe('none');
+  });
+
+  it('communications: default templates, audiences and recipients', async () => {
+    expect((await friend('GET', '/admin/comms')).status).toBe(403);
+    const o = await admin('GET', '/admin/comms');
+    expect(o.status).toBe(200);
+    expect(o.json.templates.map((t: Json) => t.name)).toEqual(['All users', 'All unsettled users', 'Standings update']);
+    const pat = o.json.recipients.find((r: Json) => r.email === 'pat@example.com');
+    expect(pat).toMatchObject({ bracketCount: 2, unsettledCount: 1 });
+    expect(pat.unsettledBrackets).toBeUndefined(); // server-only detail
+
+    // Defaults are only added once, so a deleted default stays deleted.
+    expect((await admin('DELETE', '/admin/comms/templates/all-users')).status).toBe(200);
+    expect((await admin('GET', '/admin/comms')).json.templates).toHaveLength(2);
+  });
+
+  it('communications: templates can be created and edited', async () => {
+    const created = await admin('POST', '/admin/comms/templates', {
+      name: 'Kickoff', audience: 'no-brackets', subject: 'Get your picks in', body: 'Hi {firstName}', blocks: ['top3'],
+    });
+    expect(created.status).toBe(201);
+    const id = created.json.template.id;
+    const edited = await admin('PUT', `/admin/comms/templates/${id}`, { ...created.json.template, name: 'Kickoff!' });
+    expect(edited.json.template.name).toBe('Kickoff!');
+    expect((await admin('POST', '/admin/comms/templates', { name: 'x', audience: 'nobody', subject: 's', body: '', blocks: [] })).status).toBe(400);
+  });
+
+  it('communications: preview and send with placeholders and content blocks', async () => {
+    const msg = {
+      subject: 'Hello {firstName}',
+      body: 'Not settled: {unsettledBrackets}\n\n<b>bold?</b>',
+      blocks: ['top3', 'results', 'unsettled'],
+    };
+    const p = await admin('POST', '/admin/comms/preview', { ...msg, email: 'pat@example.com' });
+    expect(p.status).toBe(200);
+    expect(p.json.subject).toBe('Hello Pat');
+    expect(p.json.text).toContain('Not settled: Second');
+    expect(p.json.text).toContain('1. Chalk (Pat Friend): 2 pts');
+    expect(p.json.text).toContain('AFC Team 2 (2) beat AFC Team 7 (7)');
+    expect(p.json.text).toContain('Pat Friend: 1 entry');
+    expect(p.json.html).toContain('&lt;b&gt;bold?&lt;/b&gt;');
+
+    expect((await admin('POST', '/admin/comms/send', { ...msg, recipients: ['stranger@example.com'] })).status).toBe(400);
+
+    outbox.length = 0;
+    const sent = await admin('POST', '/admin/comms/send', { ...msg, recipients: ['pat@example.com', 'boss@example.com'] });
+    expect(sent.json).toEqual({ sent: 2, failed: [] });
+    expect(outbox.map((m) => m.subject).sort()).toEqual(['Hello Big', 'Hello Pat']);
+    expect(outbox.find((m) => m.to === 'boss@example.com')!.text).toContain('Not settled: Upsets');
+
+    const history = (await admin('GET', '/admin/comms')).json.history;
+    expect(history[0]).toMatchObject({ subject: 'Hello {firstName}', sentBy: 'Big Boss', recipients: ['pat@example.com', 'boss@example.com'] });
   });
 
   it('admins can delete all brackets, then the whole season', async () => {

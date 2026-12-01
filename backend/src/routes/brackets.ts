@@ -2,20 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import {
-  GAMES,
-  gameStatuses,
-  isComplete,
-  scoreBrackets,
-  validatePicks,
-  type Bracket,
-  type LeaderboardEntry,
-  type LeaderboardResponse,
-  type Picks,
-  type Season,
-} from '@bracket/shared';
+import { validatePicks, type Bracket, type LeaderboardResponse, type Picks, type Season } from '@bracket/shared';
 import { requireUser, type Env } from '../auth';
-import { deleteBracket, getActiveSeason, getBracket, listBrackets, saveBracket } from '../repo';
+import { buildLeaderboard } from '../leaderboard';
+import { deleteBracket, getActiveSeason, getBracket, isSettled, listBrackets, saveBracket } from '../repo';
 import { isLocked, seasonView, teamsReady } from '../season';
 import { body } from '../validate';
 
@@ -113,51 +103,17 @@ bracketRoutes.delete('/brackets/:id', requireUser, async (c) => {
   const s = await activeSeason();
   assertEditable(s);
   const b = await ownBracket(s, c.req.param('id'), c.get('user').email);
+  // A settled entry is only removed by an admin, so the settled record can't silently disappear.
+  if (await isSettled(s.year, b.id)) {
+    throw new HTTPException(409, { message: "This bracket is marked as settled, so it can't be deleted. Ask an admin if you need it removed." });
+  }
   await deleteBracket(s.year, b.id);
   return c.json({ ok: true });
 });
 
 bracketRoutes.get('/leaderboard', requireUser, async (c) => {
   const s = await activeSeason();
-  const locked = isLocked(s);
-  const email = c.get('user').email;
-  const brackets = await listBrackets(s.year);
-  const scores = scoreBrackets(
-    brackets.map((b) => b.picks),
-    s.results,
-    s.scoring,
-  );
-  const tbDiff = (b: Bracket) =>
-    s.sbTotalPoints === null || b.tiebreaker === null ? Infinity : Math.abs(b.tiebreaker - s.sbTotalPoints);
-
-  const rows = brackets
-    .map((b, i) => ({ b, score: scores[i] }))
-    .sort(
-      (x, y) =>
-        y.score.points - x.score.points ||
-        tbDiff(x.b) - tbDiff(y.b) ||
-        y.score.maxPossible - x.score.maxPossible ||
-        x.b.createdAt.localeCompare(y.b.createdAt),
-    );
-
-  const entries: LeaderboardEntry[] = [];
-  rows.forEach(({ b, score }, i) => {
-    const prev = rows[i - 1];
-    const tied = prev && prev.score.points === score.points && tbDiff(prev.b) === tbDiff(b);
-    entries.push({
-      id: b.id,
-      name: b.name,
-      ownerName: b.ownerName,
-      isMine: b.ownerEmail === email,
-      complete: isComplete(b.picks),
-      ...score,
-      tiebreaker: locked || b.ownerEmail === email ? b.tiebreaker : null,
-      rank: tied ? entries[i - 1].rank : i + 1,
-      // Hidden before the lock so results entered early can't reveal anyone's picks.
-      statuses: locked ? gameStatuses(b.picks, s.results) : GAMES.map(() => 'pending'),
-    });
-  });
-
-  const res: LeaderboardResponse = { locked, entries };
+  const entries = buildLeaderboard(s, await listBrackets(s.year), c.get('user').email);
+  const res: LeaderboardResponse = { locked: isLocked(s), entries };
   return c.json(res);
 });
