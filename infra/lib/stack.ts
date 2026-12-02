@@ -5,6 +5,8 @@ import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as eventTargets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
@@ -109,6 +111,14 @@ export class BracketStack extends cdk.Stack {
     );
 
     const apiUrl = api.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
+
+    // ESPN auto-sync. Runs every 15 minutes but does nothing (one DynamoDB read) unless an admin
+    // has switched auto-sync on for the active season, so it costs effectively nothing.
+    new events.Rule(this, 'EspnSyncSchedule', {
+      description: 'Pull playoff results from ESPN when auto-sync is enabled',
+      schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
+      targets: [new eventTargets.LambdaFunction(api, { retryAttempts: 0 })],
+    });
 
     // ------------------------------------------------------------ static site
     const site = new s3.Bucket(this, 'Site', {

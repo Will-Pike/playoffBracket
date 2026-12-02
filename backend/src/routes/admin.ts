@@ -30,6 +30,7 @@ import {
   toPublicUser,
   listUsers,
 } from '../repo';
+import { fetchEspnSeeds, syncSeasonFromEspn } from '../espn';
 import { seasonView } from '../season';
 import { commsRoutes } from './comms';
 import { body } from '../validate';
@@ -162,6 +163,38 @@ adminRoutes.delete('/seasons/:year', async (c) => {
   const s = await loadSeason(c.req.param('year'));
   const activeYear = await deleteSeason(s.year);
   return c.json({ ok: true, activeYear });
+});
+
+// ---------------------------------------------------------------- ESPN
+
+const espnError = (err: unknown) =>
+  new HTTPException(502, { message: `Couldn't get data from ESPN: ${err instanceof Error ? err.message : String(err)}` });
+
+/** Preview only: the admin reviews the seeds in the form, then saves as usual. */
+adminRoutes.get('/seasons/:year/espn-seeds', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  try {
+    return c.json(await fetchEspnSeeds(s.year));
+  } catch (err) {
+    throw espnError(err);
+  }
+});
+
+adminRoutes.post('/seasons/:year/espn-sync', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  try {
+    const { season, outcome } = await syncSeasonFromEspn(s.year);
+    return c.json({ season: seasonView(season), changes: outcome.changes, warnings: outcome.warnings });
+  } catch (err) {
+    throw espnError(err);
+  }
+});
+
+adminRoutes.put('/seasons/:year/auto-sync', async (c) => {
+  const s = await loadSeason(c.req.param('year'));
+  const { enabled } = await body(c, z.object({ enabled: z.boolean() }));
+  const saved = await saveSeason({ ...s, autoSync: enabled });
+  return c.json({ season: seasonView(saved) });
 });
 
 adminRoutes.post('/seasons/:year/activate', async (c) => {

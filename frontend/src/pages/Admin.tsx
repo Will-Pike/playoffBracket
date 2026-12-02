@@ -369,6 +369,28 @@ function SeasonForm({ season, onSaved }: { season: SeasonView; onSaved: () => vo
     }
   };
 
+  const [importing, setImporting] = useState(false);
+  const importSeeds = async () => {
+    setImporting(true);
+    setMsg(null);
+    try {
+      const res = await api<{ teams: SeasonView['teams']; complete: boolean; warnings: string[] }>(
+        `/admin/seasons/${season.year}/espn-seeds`,
+      );
+      setForm({ ...form, teams: res.teams });
+      setMsg({
+        ok: res.complete,
+        text: res.complete
+          ? 'Loaded all 14 seeds from ESPN. Review them, then click Save season.'
+          : `${res.warnings.join(' ')} Fill in the rest, then click Save season.`,
+      });
+    } catch (err) {
+      setMsg({ ok: false, text: errorMessage(err) });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const chosen = new Set(Object.values(form.teams).map((t) => t?.abbr));
 
   return (
@@ -410,6 +432,16 @@ function SeasonForm({ season, onSaved }: { season: SeasonView; onSaved: () => vo
             </label>
           ))}
         </div>
+      </div>
+
+      <div className="espn-row">
+        <button type="button" onClick={importSeeds} disabled={importing}>
+          {importing ? 'Loading…' : 'Import seeds from ESPN'}
+        </button>
+        <span className="muted small">
+          Uses ESPN&rsquo;s {season.year} NFL season standings. Before the regular season ends, these are the current
+          projected seeds. Nothing is saved until you click Save season.
+        </span>
       </div>
 
       <div className="seed-grid">
@@ -465,8 +497,47 @@ function Results() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const [syncing, setSyncing] = useState(false);
+  const [report, setReport] = useState<{ changes: string[]; warnings: string[] } | null>(null);
+  // Local copy so the checkbox responds instantly; reverted if saving fails.
+  const [autoSync, setAutoSync] = useState(!!season?.autoSync);
+  useEffect(() => setAutoSync(!!season?.autoSync), [season?.autoSync]);
+
   if (!season) return <p className="muted">Create and activate a season first.</p>;
   if (!season.teamsReady) return <p className="muted">Set all 14 seeds before entering results.</p>;
+
+  const sync = async () => {
+    setSyncing(true);
+    setMsg(null);
+    setReport(null);
+    try {
+      const res = await api<{ season: SeasonView; changes: string[]; warnings: string[] }>(
+        `/admin/seasons/${season.year}/espn-sync`,
+        { method: 'POST' },
+      );
+      // ESPN results are saved by the server; show them in the editor too.
+      setResults(res.season.results);
+      setTotal(res.season.sbTotalPoints?.toString() ?? '');
+      setReport({ changes: res.changes, warnings: res.warnings });
+      reload();
+    } catch (err) {
+      setMsg({ ok: false, text: errorMessage(err) });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const toggleAutoSync = async (enabled: boolean) => {
+    setMsg(null);
+    setAutoSync(enabled);
+    try {
+      await api(`/admin/seasons/${season.year}/auto-sync`, { method: 'PUT', body: { enabled } });
+      reload();
+    } catch (err) {
+      setAutoSync(!enabled);
+      setMsg({ ok: false, text: errorMessage(err) });
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -491,6 +562,45 @@ function Results() {
         Enter the actual winner of each game as it finishes for the <strong>active season</strong> ({season.name}). Scores
         update for everyone as soon as you save.
       </p>
+      <div className="card espn-sync">
+        <div className="espn-row">
+          <button onClick={sync} disabled={syncing}>
+            {syncing ? 'Syncing…' : 'Sync results from ESPN'}
+          </button>
+          <label className="toggle">
+            <input type="checkbox" checked={autoSync} onChange={(e) => toggleAutoSync(e.target.checked)} />
+            Auto-sync every 15 minutes
+          </label>
+        </div>
+        <p className="muted small">
+          Fills in finished games (and the Super Bowl total) from ESPN&rsquo;s {season.year} season scoreboard. ESPN
+          overrides a different winner entered here; games ESPN hasn&rsquo;t finished are left alone.{' '}
+          {season.lastSync ? (
+            <span className={season.lastSync.ok ? '' : 'error'}>
+              Last sync {formatDateTime(season.lastSync.at)}: {season.lastSync.message}
+            </span>
+          ) : (
+            'Not synced yet.'
+          )}
+        </p>
+        {report && (
+          <div className="sync-report">
+            {report.changes.length === 0 && report.warnings.length === 0 && <p className="ok">Already up to date ✓</p>}
+            {report.changes.length > 0 && (
+              <ul>
+                {report.changes.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            )}
+            {report.warnings.map((w) => (
+              <p key={w} className="error small">
+                {w}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
       <BracketBoard picks={results} teams={season.teams} onPick={(g, t) => setResults(setPick(results, g, t))} />
       <div className="card editor-footer">
         <label className="tiebreaker">

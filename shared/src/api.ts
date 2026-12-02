@@ -32,6 +32,10 @@ export interface Season {
   results: Picks;
   /** Actual Super Bowl combined score (tiebreaker). */
   sbTotalPoints: number | null;
+  /** Pull results from ESPN automatically every 15 minutes (active season only). */
+  autoSync?: boolean;
+  /** Outcome of the most recent ESPN sync, manual or automatic. */
+  lastSync?: { at: string; ok: boolean; message: string } | null;
   createdAt: string;
   updatedAt: string;
 }

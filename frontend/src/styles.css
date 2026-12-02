@@ -351,3 +351,12 @@ label.check input, .recipient input { width: 16px; height: 16px; margin: 0; flex
 @media (max-width: 900px) {
   .comms-grid { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------------ ESPN import / sync */
+
+.espn-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.espn-sync > p { margin-top: 10px; margin-bottom: 0; }
+.toggle { flex-direction: row; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.toggle input { width: 18px; height: 18px; margin: 0; }
+.sync-report { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sync-report ul { margin: 0; padding-left: 20px; }
